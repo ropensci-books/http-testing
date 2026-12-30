@@ -76,6 +76,53 @@ With httptest, the process is similar as with vcr except the key functions are
 * [`use_mock_api()`](https://enpiar.com/r/httptest/reference/use_mock_api.html)
 * [.mockPaths](https://enpiar.com/r/httptest/reference/mockPaths.html).
 
+## Tradeoffs of mocking (and when not to mock) {#mocking-tradeoffs}
+
+HTTP mocking and local fake servers are essential tools for testing API clients,
+but mocking is not free and is not always the right tool for every test in your package.
+
+### The maintenance cost of mocking
+
+Every mock file, cassette, or fake server route introduces code or fixtures that you have to maintain:
+
+* Recorded fixtures can drift away from the real web service as APIs evolve, so passing mocked tests only prove that your code still agrees with your *recorded assumptions* about the API.
+* Mock files require ongoing care around secrets (redacting keys, tokens, or personal headers) and can make test failures harder for new contributors to diagnose.
+* Large or brittle fixtures can obscure what a test is actually checking.
+
+### Decouple HTTP I/O from pure R logic
+
+Needing elaborate mocks to test ordinary data processing is often a design signal that HTTP requests and response parsing are tightly coupled.
+Separating thin functions that perform HTTP requests from pure functions that parse, validate, or transform the returned payload lets you test most of your package with plain R inputs and no HTTP mocking at all:
+
+```r
+# Pure helper: unit-testable with plain R lists and zero HTTP mocking
+parse_species <- function(body) {
+  data.frame(
+    id = body$id,
+    name = body$scientific_name,
+    stringsAsFactors = FALSE
+  )
+}
+
+# Thin HTTP wrapper: reserve mocking (or live contract tests) for this boundary
+get_species <- function(id) {
+  resp <- httr2::request(paste0("https://api.example.org/species/", id)) |>
+    httr2::req_perform()
+  parse_species(httr2::resp_body_json(resp))
+}
+```
+
+With this split, edge cases in `parse_species()` (missing fields, unexpected types, formatting) can be tested directly with small in-memory lists, keeping your mocked HTTP tests focused on request construction, pagination, authentication, and response handling.
+
+### How much mocking does your package need?
+
+The right balance depends on how central HTTP I/O is to your package's functionality:
+
+* **Packages focused on wrapping a web API** (complex query building, retries, pagination, authentication, custom error translation) benefit strongly from HTTP mocking—especially for error conditions such as a `503 Service Unavailable` response with a specific body, which you usually cannot trigger reliably against a live server.
+* **Packages where HTTP is only a thin data-retrieval step** before local computation often need only a small set of mocked tests for the network boundary, paired with plain unit tests for the local logic.
+
+In both cases, combine mocked tests with periodic real-request/contract tests (see our chapter on [making real requests](#real-requests-chapter)) so upstream API changes are caught early.
+
 ## Conclusion
 
 In this chapter we compared the three R packages that make HTTP testing easier.
